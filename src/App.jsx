@@ -9,10 +9,12 @@ import {
 } from './lib/api.js'
 import { ApiKeysPage, EventPlayground } from './components/ApiKeyEventPages.jsx'
 import { DeadLettersPage, DeliveryLookupPage, SystemHealthPage } from './components/OperationsPages.jsx'
+import AIChatPage from './components/AIChatPage.jsx'
 import './App.css'
 
 const navigation = [
   { id: 'overview', label: 'Overview', icon: 'grid' },
+  { id: 'ai-assistant', label: 'AI assistant', icon: 'spark' },
   { id: 'webhooks', label: 'Webhooks', icon: 'webhook' },
   { id: 'api-keys', label: 'API keys', icon: 'lock' },
   { id: 'events', label: 'Send event', icon: 'arrow' },
@@ -36,6 +38,7 @@ const formatDate = (value) => {
 function Icon({ name, size = 18 }) {
   const paths = {
     grid: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
+    spark: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" /><path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z" /></>,
     webhook: <><circle cx="12" cy="12" r="2.5" /><path d="M10 10 7.8 6.2a2.5 2.5 0 1 0-2.2 1.3h1.2M14 10l2.2-3.8a2.5 2.5 0 1 1 2.2 1.3h-1.2M10 14l-2.2 3.8a2.5 2.5 0 1 1-2.2-1.3h1.2M14 14l2.2 3.8a2.5 2.5 0 1 0 2.2-1.3h-1.2" /></>,
     plus: <><path d="M12 5v14M5 12h14" /></>,
     arrow: <><path d="M7 17 17 7M7 7h10v10" /></>,
@@ -536,6 +539,8 @@ function Dashboard({ user, onLogout }) {
             </>
           ) : page === 'api-keys' ? (
             <ApiKeysPage onKeyCreated={handleApiKeyCreated} />
+          ) : page === 'ai-assistant' ? (
+            <AIChatPage />
           ) : page === 'events' ? (
             <EventPlayground apiKey={eventApiKey} webhooks={webhooks} onEventCreated={() => { loadMetrics(); loadWebhooks() }} />
           ) : page === 'deliveries' ? (

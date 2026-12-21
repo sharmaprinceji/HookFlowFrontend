@@ -1,6 +1,6 @@
 # Hookflow frontend
 
-Hookflow is a React dashboard for the Hookflow REST API. It provides account sign-in/registration, delivery metrics, webhook management, API-key management, event ingestion, delivery lookup by ID, DLQ replay, and system health.
+Hookflow is a React dashboard for the Hookflow REST API. It provides account sign-in/registration, delivery metrics, webhook management, API-key management, event ingestion, an AI delivery assistant with streaming and saved conversations, delivery lookup by ID, DLQ replay, and system health.
 
 ## Run locally
 
@@ -8,13 +8,13 @@ Hookflow is a React dashboard for the Hookflow REST API. It provides account sig
 2. Copy `.env.example` to `.env` if the API is not at its default local URL.
 3. Install frontend dependencies with `npm install`, then start the app with `npm run dev`.
 
-The backend must allow the frontend origin through its `FRONTEND_URL` setting in production. Authentication sends the access token in the `Authorization` header and keeps the rotating refresh token in the backend's httpOnly cookie. Event ingestion uses a separate `hf_live_…` API key as a bearer token; the webhook `whsec_…` secret is for signature verification, not API authorization. API-key values are shown once and held only in the current tab while using the event playground.
+The backend must allow the frontend origin through its `FRONTEND_URL` setting in production. Authentication sends the access token in the `Authorization` header and keeps the rotating refresh token in the backend's httpOnly cookie. The AI assistant uses that same authenticated session: questions stream over Server-Sent Events, while saved conversation lists and message history load from the AI conversation endpoints. Event ingestion uses a separate `hf_live_…` API key as a bearer token; the webhook `whsec_…` secret is for signature verification, not API authorization. API-key values are shown once and held only in the current tab while using the event playground.
 
 ## Frontend delivery phases
 
 1. **Workspace foundation (complete):** responsive app shell, login and registration, session restoration, delivery metrics, and webhook create/list/status/delete flows.
 2. **Developer setup (complete):** API-key creation/revocation, one-time secret handling, and an event playground using the backend's idempotent ingestion endpoint.
-3. **Operations (first pass complete):** delivery attempt/timeline lookup by ID, DLQ list/detail/replay, and infrastructure/worker health.
+3. **Operations (first pass complete):** delivery attempt/timeline lookup by ID, DLQ list/detail/replay, infrastructure/worker health, and an authenticated AI assistant with streaming responses and conversation history.
 4. **Remaining UI coverage:** delivery search/listing (the backend currently exposes delivery details only when given an ID), webhook health and secret rotation, profile/security settings, admin-only audit screens, accessibility, and end-to-end coverage.
 5. **Release:** production build and deployment as a static Vite site behind HTTPS; configure `VITE_API_BASE_URL` and the backend's matching `FRONTEND_URL`, then validate cookie/CORS behavior on the deployed origins.
 

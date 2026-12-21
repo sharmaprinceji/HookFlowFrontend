@@ -59,8 +59,10 @@ async function send(path, options = {}) {
       headers,
       credentials: 'include',
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal,
     })
-  } catch {
+  } catch (error) {
+    if (options.signal?.aborted) throw error
     throw new ApiError(`Could not connect to the Hookflow API at ${API_BASE_URL}. Check that the backend is running and the URL is correct.`)
   }
 }
@@ -101,4 +103,86 @@ export async function apiRequest(path, options = {}) {
   }
 
   return readResponse(response, options.allowHttpErrors)
+}
+
+export async function apiStream(path, { body, onEvent, signal }) {
+  const options = {
+    method: 'POST',
+    body,
+    headers: { Accept: 'text/event-stream' },
+    signal,
+  }
+  let response = await send(path, options)
+
+  if (response.status === 401) {
+    const token = await refreshAccessToken()
+    if (token) response = await send(path, options)
+  }
+
+  if (!response.ok) {
+    const payload = await readResponse(response, true)
+    throw new ApiError(payload.message || `Request failed (${response.status})`, response.status)
+  }
+
+  if (!response.body) {
+    throw new ApiError('The browser could not read the AI response stream.')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let completed = false
+
+  function processFrame(frame) {
+    let eventName = 'message'
+    const dataLines = []
+
+    for (const line of frame.split(/\r?\n/)) {
+      if (line.startsWith('event:')) eventName = line.slice(6).trim()
+      if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
+    }
+
+    if (!dataLines.length) return
+
+    let data
+    try {
+      data = JSON.parse(dataLines.join('\n'))
+    } catch {
+      throw new ApiError('The AI stream returned an invalid event.')
+    }
+
+    if (eventName === 'error') {
+      throw new ApiError(data.message || 'The AI request failed.')
+    }
+
+    if (eventName === 'done') completed = true
+    onEvent?.(eventName, data)
+  }
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      buffer += decoder.decode(value, { stream: !done })
+
+      let separator
+      while ((separator = /\r?\n\r?\n/.exec(buffer))) {
+        processFrame(buffer.slice(0, separator.index))
+        buffer = buffer.slice(separator.index + separator[0].length)
+      }
+
+      if (done) break
+    }
+
+    if (buffer.trim()) processFrame(buffer)
+    if (!completed) throw new ApiError('The AI stream ended before the response was complete.')
+  } catch (error) {
+    if (signal?.aborted) throw error
+    if (error instanceof ApiError) throw error
+    if (error instanceof TypeError) {
+      throw new ApiError('The AI connection was interrupted. Check your connection and try again.')
+    }
+    throw error
+  } finally {
+    reader.releaseLock()
+  }
 }
