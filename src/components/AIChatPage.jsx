@@ -15,6 +15,8 @@ function ChatIcon({ name, size = 17 }) {
     message: <><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z" /></>,
     reload: <><path d="M20 7v5h-5M4 17v-5h5" /><path d="M5.5 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.5-3" /></>,
     chevron: <path d="m9 18 6-6-6-6" />,
+    mic: <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" /></>,
+    speaker: <><path d="M11 5 6 9H3v6h3l5 4V5Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13" /></>,
   }
 
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>
@@ -55,8 +57,20 @@ export default function AIChatPage() {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [listError, setListError] = useState('')
+  const [voiceError, setVoiceError] = useState('')
+  const [listening, setListening] = useState(false)
+  const [speakReplies, setSpeakReplies] = useState(false)
+  const [voiceLanguage, setVoiceLanguage] = useState(() => {
+    const browserLanguage = typeof navigator === 'undefined' ? '' : navigator.language
+    if (browserLanguage.toLowerCase().startsWith('hi')) return 'hi-IN'
+    return browserLanguage.toLowerCase() === 'en-us' ? 'en-US' : 'en-IN'
+  })
+  const [speechSupported] = useState(() => typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition))
+  const [speechSynthesisSupported] = useState(() => typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window)
   const scrollRef = useRef(null)
   const textareaRef = useRef(null)
+  const recognitionRef = useRef(null)
+  const silenceTimerRef = useRef(null)
   const requestId = useRef(0)
   const historyRequestId = useRef(0)
 
@@ -91,6 +105,14 @@ export default function AIChatPage() {
     return () => { active = false }
   }, [])
 
+  useEffect(() => () => {
+    const activeRecognition = recognitionRef.current
+    recognitionRef.current = null
+    activeRecognition?.abort()
+    window.clearTimeout(silenceTimerRef.current)
+    window.speechSynthesis?.cancel()
+  }, [])
+
   useEffect(() => {
     const element = scrollRef.current
     if (element) element.scrollTop = element.scrollHeight
@@ -98,6 +120,13 @@ export default function AIChatPage() {
 
   async function openConversation(id) {
     if (sending || id === conversationId) return
+    window.clearTimeout(silenceTimerRef.current)
+    silenceTimerRef.current = null
+    const activeRecognition = recognitionRef.current
+    recognitionRef.current = null
+    activeRecognition?.stop()
+    setListening(false)
+    window.speechSynthesis?.cancel()
     const activeHistoryRequest = ++historyRequestId.current
     setConversationId(id)
     setMessages([])
@@ -117,6 +146,13 @@ export default function AIChatPage() {
 
   function startNewChat() {
     if (sending) return
+    window.clearTimeout(silenceTimerRef.current)
+    silenceTimerRef.current = null
+    const activeRecognition = recognitionRef.current
+    recognitionRef.current = null
+    activeRecognition?.stop()
+    setListening(false)
+    window.speechSynthesis?.cancel()
     historyRequestId.current += 1
     setConversationId(null)
     setMessages([])
@@ -125,10 +161,101 @@ export default function AIChatPage() {
     textareaRef.current?.focus()
   }
 
+  function toggleVoiceInput() {
+    if (listening) {
+      window.clearTimeout(silenceTimerRef.current)
+      silenceTimerRef.current = null
+      recognitionRef.current?.stop()
+      recognitionRef.current = null
+      setListening(false)
+      return
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      setVoiceError('Voice input is not supported in this browser. Try a supported browser over HTTPS.')
+      return
+    }
+
+    const recognition = new SpeechRecognition()
+    const prefix = question.trim() ? `${question.trim()} ` : ''
+    let transcript = ''
+    recognition.lang = voiceLanguage
+    recognition.interimResults = true
+    recognition.continuous = false
+    recognition.onresult = (event) => {
+      if (recognitionRef.current !== recognition) return
+      transcript = ''
+      for (let index = 0; index < event.results.length; index += 1) {
+        transcript += event.results[index][0].transcript
+      }
+      const spokenQuestion = `${prefix}${transcript}`.slice(0, 2000)
+      setQuestion(spokenQuestion)
+      window.clearTimeout(silenceTimerRef.current)
+      silenceTimerRef.current = window.setTimeout(() => {
+        silenceTimerRef.current = null
+        const activeRecognition = recognitionRef.current
+        recognitionRef.current = null
+        activeRecognition?.stop()
+        setListening(false)
+        if (spokenQuestion.trim().length < 5) {
+          setVoiceError('Your spoken question is too short to send. Add a few words and try again.')
+          return
+        }
+        submitQuestion(spokenQuestion)
+      }, 3000)
+    }
+    recognition.onerror = (event) => {
+      if (recognitionRef.current !== recognition) return
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        setVoiceError('Microphone access was blocked. Allow microphone access in your browser settings and try again.')
+      } else if (event.error === 'no-speech') {
+        setVoiceError('No speech was detected. Try speaking a little closer to your microphone.')
+      } else if (event.error !== 'aborted') {
+        setVoiceError('Voice input could not start. Check your microphone and try again.')
+      }
+    }
+    recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return
+      recognitionRef.current = null
+      if (!transcript) setListening(false)
+    }
+    recognitionRef.current = recognition
+    setVoiceError('')
+    setListening(true)
+    try {
+      recognition.start()
+    } catch {
+      recognitionRef.current = null
+      setListening(false)
+      setVoiceError('Voice input could not start. Check your microphone and try again.')
+    }
+  }
+
+  function toggleSpokenReplies() {
+    if (speakReplies) window.speechSynthesis?.cancel()
+    setSpeakReplies((current) => !current)
+  }
+
+  function speakReply(text) {
+    if (!speakReplies || !speechSynthesisSupported || !text.trim()) return
+    window.speechSynthesis.cancel()
+    const utterance = new window.SpeechSynthesisUtterance(text)
+    utterance.lang = voiceLanguage
+    window.speechSynthesis.speak(utterance)
+  }
+
   async function submitQuestion(rawQuestion = question) {
     const text = rawQuestion.trim()
     if (sending || text.length < 5 || text.length > 2000) return
 
+    window.clearTimeout(silenceTimerRef.current)
+    silenceTimerRef.current = null
+    const activeRecognition = recognitionRef.current
+    recognitionRef.current = null
+    activeRecognition?.stop()
+    setListening(false)
+    setVoiceError('')
     const activeRequest = ++requestId.current
     historyRequestId.current += 1
     const userMessage = { key: `user-${activeRequest}`, role: 'user', content: text, createdAt: new Date().toISOString() }
@@ -138,6 +265,7 @@ export default function AIChatPage() {
     setSending(true)
     setError('')
     let activeConversationId = conversationId
+    let assistantText = ''
 
     try {
       try {
@@ -149,6 +277,7 @@ export default function AIChatPage() {
               if (activeConversationId) setConversationId(activeConversationId)
             }
             if (eventName === 'chunk' && typeof data.content === 'string') {
+              assistantText += data.content
               setMessages((current) => current.map((message) => message.key === assistantKey
                 ? { ...message, content: message.content + data.content }
                 : message))
@@ -172,6 +301,7 @@ export default function AIChatPage() {
           setError(`Response received, but conversation history could not be refreshed: ${requestError.message}`)
         }
       }
+      speakReply(assistantText)
       await loadConversations()
     } finally {
       setSending(false)
@@ -258,12 +388,25 @@ export default function AIChatPage() {
           {error && <div className="ai-error" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')}>Dismiss</button></div>}
           <form className="ai-composer" onSubmit={(event) => { event.preventDefault(); submitQuestion() }}>
             <label htmlFor="ai-question" className="sr-only">Ask Hookflow AI a question</label>
-            <textarea id="ai-question" ref={textareaRef} rows="1" maxLength="2000" value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={handleComposerKeyDown} placeholder="Ask about your webhook deliveries…" disabled={sending || historyLoading} />
+            <textarea id="ai-question" ref={textareaRef} rows="1" maxLength="2000" value={question} onChange={(event) => { setQuestion(event.target.value); setVoiceError('') }} onKeyDown={handleComposerKeyDown} placeholder="Ask about your webhook deliveries…" disabled={sending || historyLoading} />
             <div className="ai-composer-footer">
               <span><kbd>Enter</kbd> to send <span className="ai-composer-separator">·</span> <kbd>Shift + Enter</kbd> for a new line</span>
-              <span className="ai-composer-actions"><small>{question.length}/2000</small><button className="ai-send-button" type="submit" disabled={sending || question.trim().length < 5 || question.length > 2000} aria-label={sending ? 'AI is responding' : 'Send message'}>{sending ? <span className="ai-send-spinner" /> : <ChatIcon name="send" size={16} />}</button></span>
+              <span className="ai-composer-actions">
+                <label className="sr-only" htmlFor="ai-voice-language">Voice input language</label>
+                <select id="ai-voice-language" className="ai-voice-language" value={voiceLanguage} onChange={(event) => setVoiceLanguage(event.target.value)} disabled={listening} title="Choose the language you'll speak">
+                  <option value="en-IN">English (India)</option>
+                  <option value="en-US">English (US)</option>
+                  <option value="hi-IN">हिंदी / Hinglish</option>
+                </select>
+                <button className={`ai-voice-button${listening ? ' ai-voice-button--active' : ''}`} type="button" onClick={toggleVoiceInput} disabled={!speechSupported || sending || historyLoading} aria-label={listening ? 'Stop voice input' : 'Start voice input'} aria-pressed={listening} title={speechSupported ? (listening ? 'Stop listening' : 'Speak your question') : 'Voice input is not supported in this browser'}><ChatIcon name="mic" size={15} /></button>
+                <button className={`ai-speak-button${speakReplies ? ' ai-speak-button--active' : ''}`} type="button" onClick={toggleSpokenReplies} disabled={!speechSynthesisSupported} aria-label={speakReplies ? 'Turn off spoken replies' : 'Read AI replies aloud'} aria-pressed={speakReplies} title={speechSynthesisSupported ? 'Toggle spoken AI replies' : 'Spoken replies are not supported in this browser'}><ChatIcon name="speaker" size={14} /><span>{speakReplies ? 'Replies on' : 'Read replies'}</span></button>
+                <small>{question.length}/2000</small><button className="ai-send-button" type="submit" disabled={sending || question.trim().length < 5 || question.length > 2000} aria-label={sending ? 'AI is responding' : 'Send message'}>{sending ? <span className="ai-send-spinner" /> : <ChatIcon name="send" size={16} />}</button>
+              </span>
             </div>
           </form>
+          {(listening || voiceError || !speechSupported) && <div className={`ai-voice-status${voiceError ? ' ai-voice-status--error' : ''}`} role={voiceError ? 'alert' : 'status'}>
+            {voiceError || (listening ? 'Speak naturally; your question will send automatically after 3 seconds of silence.' : 'Voice input is unavailable in this browser.')}
+          </div>}
           <p className="ai-disclaimer">AI can make mistakes. Verify critical delivery details in your Hookflow dashboard.</p>
         </div>
       </section>
