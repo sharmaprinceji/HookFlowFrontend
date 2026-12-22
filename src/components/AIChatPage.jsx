@@ -17,6 +17,8 @@ function ChatIcon({ name, size = 17 }) {
     chevron: <path d="m9 18 6-6-6-6" />,
     mic: <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" /></>,
     speaker: <><path d="M11 5 6 9H3v6h3l5 4V5Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13" /></>,
+    edit: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" /></>,
+    trash: <><path d="M3 6h18m-2 0-.9 14H5.9L5 6m4 0V4h6v2m-5 4v6m4-6v6" /></>,
   }
 
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>
@@ -60,6 +62,8 @@ export default function AIChatPage() {
   const [voiceError, setVoiceError] = useState('')
   const [listening, setListening] = useState(false)
   const [speakReplies, setSpeakReplies] = useState(false)
+  const [streamResponses, setStreamResponses] = useState(true)
+  const [renamingConversationId, setRenamingConversationId] = useState(null)
   const [voiceLanguage, setVoiceLanguage] = useState(() => {
     const browserLanguage = typeof navigator === 'undefined' ? '' : navigator.language
     if (browserLanguage.toLowerCase().startsWith('hi')) return 'hi-IN'
@@ -141,6 +145,48 @@ export default function AIChatPage() {
       if (activeHistoryRequest === historyRequestId.current) setError(requestError.message)
     } finally {
       if (activeHistoryRequest === historyRequestId.current) setHistoryLoading(false)
+    }
+  }
+
+  async function renameConversation(conversation) {
+    const id = getId(conversation)
+    const title = window.prompt('Enter a new conversation title', conversation.title || 'New conversation')
+    if (title === null || !title.trim()) return
+    if (title.trim().length > 100) {
+      setError('Conversation titles can be at most 100 characters.')
+      return
+    }
+    setRenamingConversationId(id)
+    setError('')
+    try {
+      const result = await apiRequest(`/ai/conversations/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: { title: title.trim() },
+      })
+      setConversations((current) => current.map((item) => getId(item) === id ? result.data : item))
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setRenamingConversationId(null)
+    }
+  }
+
+  async function deleteConversation(conversation) {
+    const id = getId(conversation)
+    if (!window.confirm(`Delete "${conversation.title || 'New conversation'}" and its history? This cannot be undone.`)) return
+    setRenamingConversationId(id)
+    setError('')
+    try {
+      await apiRequest(`/ai/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      setConversations((current) => current.filter((item) => getId(item) !== id))
+      if (conversationId === id) {
+        setConversationId(null)
+        setMessages([])
+      }
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setRenamingConversationId(null)
     }
   }
 
@@ -269,21 +315,32 @@ export default function AIChatPage() {
 
     try {
       try {
-        await apiStream('/ai/ask/stream', {
-          body: { question: text, ...(activeConversationId ? { conversationId: activeConversationId } : {}) },
-          onEvent: (eventName, data) => {
-            if (eventName === 'conversation' || eventName === 'done') {
-              activeConversationId = data.conversationId || activeConversationId
-              if (activeConversationId) setConversationId(activeConversationId)
-            }
-            if (eventName === 'chunk' && typeof data.content === 'string') {
-              assistantText += data.content
-              setMessages((current) => current.map((message) => message.key === assistantKey
-                ? { ...message, content: message.content + data.content }
-                : message))
-            }
-          },
-        })
+        const body = { question: text, ...(activeConversationId ? { conversationId: activeConversationId } : {}) }
+        if (streamResponses) {
+          await apiStream('/ai/ask/stream', {
+            body,
+            onEvent: (eventName, data) => {
+              if (eventName === 'conversation' || eventName === 'done') {
+                activeConversationId = data.conversationId || activeConversationId
+                if (activeConversationId) setConversationId(activeConversationId)
+              }
+              if (eventName === 'chunk' && typeof data.content === 'string') {
+                assistantText += data.content
+                setMessages((current) => current.map((message) => message.key === assistantKey
+                  ? { ...message, content: message.content + data.content }
+                  : message))
+              }
+            },
+          })
+        } else {
+          const result = await apiRequest('/ai/ask', { method: 'POST', body })
+          assistantText = typeof result.data?.answer === 'string' ? result.data.answer : ''
+          activeConversationId = result.data?.conversationId || activeConversationId
+          if (activeConversationId) setConversationId(activeConversationId)
+          setMessages((current) => current.map((message) => message.key === assistantKey
+            ? { ...message, content: assistantText, streaming: false }
+            : message))
+        }
       } catch (requestError) {
         setMessages((current) => current.map((message) => message.key === assistantKey ? { ...message, streaming: false } : message))
         setError(requestError.message)
@@ -338,11 +395,17 @@ export default function AIChatPage() {
               : filteredConversations.length ? filteredConversations.map((conversation) => {
                 const id = getId(conversation)
                 return (
-                  <button className={`ai-conversation${conversationId === id ? ' ai-conversation--active' : ''}`} key={id} type="button" onClick={() => openConversation(id)} disabled={sending}>
-                    <span className="ai-conversation-icon"><ChatIcon name="message" size={15} /></span>
-                    <span className="ai-conversation-copy"><strong>{conversation.title || 'New conversation'}</strong><small>{relativeDate(conversation.updatedAt || conversation.createdAt)}</small></span>
-                    <ChatIcon name="chevron" size={14} />
-                  </button>
+                  <div className={`ai-conversation${conversationId === id ? ' ai-conversation--active' : ''}`} key={id}>
+                    <button className="ai-conversation-open" type="button" onClick={() => openConversation(id)} disabled={sending || renamingConversationId === id}>
+                      <span className="ai-conversation-icon"><ChatIcon name="message" size={15} /></span>
+                      <span className="ai-conversation-copy"><strong>{conversation.title || 'New conversation'}</strong><small>{relativeDate(conversation.updatedAt || conversation.createdAt)}</small></span>
+                      <ChatIcon name="chevron" size={14} />
+                    </button>
+                    <span className="ai-conversation-actions">
+                      <button type="button" aria-label={`Rename ${conversation.title || 'conversation'}`} title="Rename conversation" disabled={sending || renamingConversationId === id} onClick={() => renameConversation(conversation)}><ChatIcon name="edit" size={13} /></button>
+                      <button type="button" aria-label={`Delete ${conversation.title || 'conversation'}`} title="Delete conversation" disabled={sending || renamingConversationId === id} onClick={() => deleteConversation(conversation)}><ChatIcon name="trash" size={13} /></button>
+                    </span>
+                  </div>
                 )
               }) : <div className="ai-history-empty">{search ? 'No conversations match your search.' : 'Your saved conversations will appear here.'}</div>}
         </div>
@@ -353,6 +416,11 @@ export default function AIChatPage() {
         <header className="ai-chat-header">
           <span className="ai-avatar"><ChatIcon name="spark" size={19} /></span>
           <span><strong>Hookflow AI</strong><small>Webhook delivery assistant</small></span>
+          <label className="sr-only" htmlFor="ai-response-mode">AI response mode</label>
+          <select id="ai-response-mode" className="ai-response-mode" value={streamResponses ? 'stream' : 'complete'} onChange={(event) => setStreamResponses(event.target.value === 'stream')} disabled={sending}>
+            <option value="stream">Live stream</option>
+            <option value="complete">Complete answer</option>
+          </select>
           <span className="ai-online"><i />Ready</span>
         </header>
 

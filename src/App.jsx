@@ -9,18 +9,22 @@ import {
 } from './lib/api.js'
 import { ApiKeysPage, EventPlayground } from './components/ApiKeyEventPages.jsx'
 import { DeadLettersPage, DeliveryLookupPage, SystemHealthPage } from './components/OperationsPages.jsx'
+import { AccountSettingsPage, AdminUsersPage, AuditLogsPage } from './components/AccountPages.jsx'
 import AIChatPage from './components/AIChatPage.jsx'
 import './App.css'
 
 const navigation = [
-  { id: 'overview', label: 'Overview', icon: 'grid' },
-  { id: 'ai-assistant', label: 'AI assistant', icon: 'spark' },
-  { id: 'webhooks', label: 'Webhooks', icon: 'webhook' },
-  { id: 'api-keys', label: 'API keys', icon: 'lock' },
-  { id: 'events', label: 'Send event', icon: 'arrow' },
-  { id: 'deliveries', label: 'Delivery lookup', icon: 'clock' },
-  { id: 'dead-letters', label: 'Dead letters', icon: 'alert' },
-  { id: 'system-health', label: 'System health', icon: 'check' },
+  { id: 'overview', label: 'Overview', icon: 'grid', group: 'Workspace' },
+  { id: 'webhooks', label: 'Webhooks', icon: 'webhook', group: '1 · Configure' },
+  { id: 'api-keys', label: 'API keys', icon: 'lock', group: '1 · Configure' },
+  { id: 'events', label: 'Send event', icon: 'arrow', group: '2 · Send' },
+  { id: 'deliveries', label: 'Delivery lookup', icon: 'clock', group: '3 · Monitor' },
+  { id: 'dead-letters', label: 'Dead letters', icon: 'alert', group: '3 · Monitor' },
+  { id: 'ai-assistant', label: 'AI assistant', icon: 'spark', group: '4 · Investigate' },
+  { id: 'system-health', label: 'System health', icon: 'check', group: '4 · Investigate' },
+  { id: 'account', label: 'Profile & security', icon: 'user', group: 'Account' },
+  { id: 'admin-users', label: 'Users', icon: 'users', group: 'Administration', admin: true },
+  { id: 'audit-logs', label: 'Audit logs', icon: 'file', group: 'Administration', admin: true },
 ]
 
 const pageTitles = Object.fromEntries(navigation.map(({ id, label }) => [id, label]))
@@ -48,8 +52,12 @@ function Icon({ name, size = 18 }) {
     alert: <><path d="M10.3 3.9 2.8 17a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4m0 4h.01" /></>,
     logout: <><path d="M10 17l5-5-5-5M15 12H3" /><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6" /></>,
     close: <><path d="m18 6-12 12M6 6l12 12" /></>,
+    menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
     copy: <><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
     lock: <><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
+    user: <><circle cx="12" cy="8" r="4" /><path d="M5 21v-2a7 7 0 0 1 14 0v2" /></>,
+    users: <><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="10" cy="7" r="4" /><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>,
+    file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M8 13h8m-8 4h8" /></>,
   }
 
   return (
@@ -98,7 +106,14 @@ function AuthScreen({ onAuthenticated, initialError }) {
       })
 
       setAccessToken(result.data.tokens.accessToken)
-      onAuthenticated(result.data.user)
+      try {
+        const profile = await apiRequest('/users/me')
+        onAuthenticated(profile.data)
+      } catch (profileError) {
+        clearAccessToken()
+        clearSessionHint()
+        throw new Error(`Signed in, but your profile could not be loaded: ${profileError.message}`, { cause: profileError })
+      }
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -176,8 +191,13 @@ function StatCard({ label, value, detail, icon, tone }) {
   )
 }
 
-function WebhookForm({ onClose, onCreated }) {
-  const [form, setForm] = useState({ name: '', url: '', description: '', events: 'order.created' })
+function WebhookForm({ onClose, onCreated, webhook, onUpdated }) {
+  const [form, setForm] = useState({
+    name: webhook?.name || '',
+    url: webhook?.url || '',
+    description: webhook?.description || '',
+    events: webhook?.events?.join(', ') || 'order.created',
+  })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -187,11 +207,12 @@ function WebhookForm({ onClose, onCreated }) {
     setError('')
     try {
       const events = form.events.split(/[,\n]/).map((eventName) => eventName.trim()).filter(Boolean)
-      const result = await apiRequest('/webhooks', {
-        method: 'POST',
-        body: { name: form.name, url: form.url, description: form.description || undefined, events },
+      const result = await apiRequest(webhook ? `/webhooks/${encodeURIComponent(webhook.id)}` : '/webhooks', {
+        method: webhook ? 'PATCH' : 'POST',
+        body: { name: form.name, url: form.url, description: form.description, events },
       })
-      onCreated(result.data)
+      if (webhook) onUpdated(result.data)
+      else onCreated(result.data)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -204,8 +225,8 @@ function WebhookForm({ onClose, onCreated }) {
       <section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="create-webhook-title">
         <div className="modal-heading">
           <div>
-            <div className="auth-kicker">NEW DESTINATION</div>
-            <h2 id="create-webhook-title">Add a webhook</h2>
+            <div className="auth-kicker">{webhook ? 'ENDPOINT SETTINGS' : 'NEW DESTINATION'}</div>
+            <h2 id="create-webhook-title">{webhook ? 'Edit webhook' : 'Add a webhook'}</h2>
           </div>
           <button className="icon-button" type="button" aria-label="Close dialog" onClick={onClose}><Icon name="close" /></button>
         </div>
@@ -218,7 +239,7 @@ function WebhookForm({ onClose, onCreated }) {
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="modal-actions">
             <button className="button button--secondary" type="button" onClick={onClose}>Cancel</button>
-            <button className="button button--primary" disabled={busy} type="submit">{busy ? 'Creating…' : 'Create webhook'}{!busy && <span aria-hidden="true">→</span>}</button>
+            <button className="button button--primary" disabled={busy} type="submit">{busy ? (webhook ? 'Saving…' : 'Creating…') : (webhook ? 'Save changes' : 'Create webhook')}{!busy && <span aria-hidden="true">→</span>}</button>
           </div>
         </form>
       </section>
@@ -258,7 +279,42 @@ function SecretDialog({ secret, title, description, onClose }) {
   )
 }
 
-function WebhookList({ webhooks, loading, error, onCreate, onRefresh, onChange, onDelete }) {
+function WebhookDetailsDialog({ webhook, onClose, onEdit, onRotate }) {
+  const [health, setHealth] = useState(null)
+  const [healthLoading, setHealthLoading] = useState(false)
+  const [healthError, setHealthError] = useState('')
+
+  async function checkHealth() {
+    setHealthLoading(true)
+    setHealthError('')
+    try {
+      const result = await apiRequest(`/webhooks/${encodeURIComponent(webhook.id)}/health`)
+      setHealth(result.data)
+    } catch (error) {
+      setHealthError(error.message)
+    } finally {
+      setHealthLoading(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="webhook-detail-title">
+        <div className="modal-heading"><div><div className="auth-kicker">ENDPOINT DETAILS</div><h2 id="webhook-detail-title">{webhook.name}</h2></div><button className="icon-button" type="button" aria-label="Close dialog" onClick={onClose}><Icon name="close" /></button></div>
+        <dl className="record-details"><dt>Destination URL</dt><dd>{webhook.url}</dd><dt>Description</dt><dd>{webhook.description || '—'}</dd><dt>Status</dt><dd>{webhook.status}</dd><dt>Subscribed events</dt><dd>{webhook.events?.join(', ') || '—'}</dd><dt>Created</dt><dd>{formatDate(webhook.createdAt)}</dd><dt>Updated</dt><dd>{formatDate(webhook.updatedAt)}</dd></dl>
+        <section className="webhook-health-detail">
+          <div><div className="auth-kicker">DELIVERY HEALTH</div><h3>{health ? health.health?.healthStatus : 'Check recent delivery performance'}</h3></div>
+          {health && <div className="webhook-health-stats"><span>{health.health?.successRate ?? 0}% success</span><span>{health.health?.totalDeliveries ?? 0} deliveries</span><span>{health.health?.consecutiveFailures ?? 0} consecutive failures</span></div>}
+          {healthError && <div className="form-error" role="alert">{healthError}</div>}
+          <button className="button button--secondary" type="button" disabled={healthLoading} onClick={checkHealth}>{healthLoading ? 'Checking…' : 'Check delivery health'}</button>
+        </section>
+        <div className="modal-actions"><button className="button button--secondary" type="button" onClick={onClose}>Close</button><button className="button button--secondary" type="button" onClick={() => onRotate(webhook)}>Rotate secret</button><button className="button button--primary" type="button" onClick={() => onEdit(webhook)}>Edit endpoint</button></div>
+      </section>
+    </div>
+  )
+}
+
+function WebhookList({ webhooks, loading, error, onCreate, onRefresh, onChange, onDelete, onDetails, onEdit, onRotate }) {
   return (
     <section className="content-card webhook-list-card">
       <div className="section-heading">
@@ -293,7 +349,7 @@ function WebhookList({ webhooks, loading, error, onCreate, onRefresh, onChange, 
                   <td><div className="event-tags">{webhook.events.slice(0, 2).map((eventName) => <span className="event-tag" key={eventName}>{eventName}</span>)}{webhook.events.length > 2 && <span className="event-tag event-tag--more">+{webhook.events.length - 2}</span>}</div></td>
                   <td><button className={`status-pill status-pill--${webhook.status.toLowerCase()}`} type="button" onClick={() => onChange(webhook)} aria-label={`Set ${webhook.name} ${webhook.status === 'ACTIVE' ? 'inactive' : 'active'}`}><span />{webhook.status === 'ACTIVE' ? 'Active' : 'Paused'}</button></td>
                   <td className="date-cell">{formatDate(webhook.createdAt)}</td>
-                  <td><button className="text-action" type="button" onClick={() => onDelete(webhook)} aria-label={`Delete ${webhook.name}`}>Delete</button></td>
+                  <td><button className="text-action" type="button" onClick={() => onDetails(webhook)} aria-label={`View ${webhook.name}`}>Details</button><button className="text-action" type="button" onClick={() => onEdit(webhook)} aria-label={`Edit ${webhook.name}`}>Edit</button><button className="text-action" type="button" onClick={() => onRotate(webhook)} aria-label={`Rotate ${webhook.name} signing secret`}>Rotate</button><button className="text-action" type="button" onClick={() => onDelete(webhook)} aria-label={`Delete ${webhook.name}`}>Delete</button></td>
                 </tr>
               ))}
             </tbody>
@@ -304,8 +360,9 @@ function WebhookList({ webhooks, loading, error, onCreate, onRefresh, onChange, 
   )
 }
 
-function Dashboard({ user, onLogout }) {
+function Dashboard({ user, onLogout, onSessionRevoked, onProfileUpdated }) {
   const [page, setPage] = useState('overview')
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [metrics, setMetrics] = useState(null)
   const [webhooks, setWebhooks] = useState([])
   const [metricsError, setMetricsError] = useState('')
@@ -313,12 +370,27 @@ function Dashboard({ user, onLogout }) {
   const [metricsLoading, setMetricsLoading] = useState(true)
   const [webhooksLoading, setWebhooksLoading] = useState(true)
   const [showCreate, setShowCreate] = useState(false)
+  const [editingWebhook, setEditingWebhook] = useState(null)
+  const [selectedWebhook, setSelectedWebhook] = useState(null)
   const [newSecret, setNewSecret] = useState('')
   const [secretTitle, setSecretTitle] = useState('')
   const [secretDescription, setSecretDescription] = useState('')
   const [secretFollowUp, setSecretFollowUp] = useState(false)
   const [eventApiKey, setEventApiKey] = useState('')
   const [toast, setToast] = useState('')
+  const isAdmin = user.role === 'ADMIN'
+  const visibleNavigation = navigation.filter((item) => !item.admin || isAdmin)
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined
+
+    function closeMenuOnEscape(event) {
+      if (event.key === 'Escape') setMobileMenuOpen(false)
+    }
+
+    window.addEventListener('keydown', closeMenuOnEscape)
+    return () => window.removeEventListener('keydown', closeMenuOnEscape)
+  }, [mobileMenuOpen])
 
   const loadMetrics = useCallback(async () => {
     try {
@@ -396,6 +468,11 @@ function Dashboard({ user, onLogout }) {
     window.setTimeout(() => setToast(''), 3200)
   }
 
+  function navigateToPage(nextPage) {
+    setPage(nextPage)
+    setMobileMenuOpen(false)
+  }
+
   async function changeWebhookStatus(webhook) {
     const status = webhook.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'
     try {
@@ -428,6 +505,40 @@ function Dashboard({ user, onLogout }) {
     notify('Webhook endpoint created.')
   }
 
+  async function showWebhookDetails(webhook) {
+    try {
+      const result = await apiRequest(`/webhooks/${encodeURIComponent(webhook.id)}`)
+      setSelectedWebhook(result.data)
+    } catch (error) {
+      setWebhooksError(error.message)
+    }
+  }
+
+  function editWebhook(webhook) {
+    setSelectedWebhook(null)
+    setEditingWebhook(webhook)
+  }
+
+  function handleWebhookUpdated(updatedWebhook) {
+    setWebhooks((current) => current.map((item) => item.id === updatedWebhook.id ? updatedWebhook : item))
+    setEditingWebhook(null)
+    notify('Webhook configuration updated.')
+  }
+
+  async function rotateWebhookSecret(webhook) {
+    if (!window.confirm(`Rotate the signing secret for "${webhook.name}"? The previous secret will stop working immediately.`)) return
+    try {
+      const result = await apiRequest(`/webhooks/${encodeURIComponent(webhook.id)}/rotate-secret`, { method: 'POST' })
+      setSelectedWebhook(null)
+      setNewSecret(result.secret)
+      setSecretTitle('Webhook secret rotated')
+      setSecretDescription('Update the endpoint using the new signing secret. The previous secret is no longer valid, and this value is shown only once.')
+      setSecretFollowUp(false)
+    } catch (error) {
+      setWebhooksError(error.message)
+    }
+  }
+
   function handleApiKeyCreated(secret) {
     setEventApiKey(secret)
     setNewSecret(secret)
@@ -455,13 +566,15 @@ function Dashboard({ user, onLogout }) {
           <span className="workspace-copy"><strong>My workspace</strong><small>Personal workspace</small></span>
           <span className="workspace-chevron">⌄</span>
         </div>
-        <div className="nav-label">WORKSPACE</div>
         <nav className="sidebar-nav" aria-label="Main navigation">
-          {navigation.map((item) => (
-            <button className={`nav-item${page === item.id ? ' nav-item--active' : ''}`} key={item.id} type="button" onClick={() => setPage(item.id)}>
-              <Icon name={item.icon} size={17} />{item.label}
-              {item.id === 'webhooks' && <span className="nav-count">{webhooks.length}</span>}
-            </button>
+          {visibleNavigation.map((item, index) => (
+            <div className="nav-section" key={item.id}>
+              {(index === 0 || item.group !== visibleNavigation[index - 1].group) && <div className="nav-section-title">{item.group}</div>}
+              <button className={`nav-item${page === item.id ? ' nav-item--active' : ''}`} type="button" onClick={() => navigateToPage(item.id)}>
+                <Icon name={item.icon} size={17} />{item.label}
+                {item.id === 'webhooks' && <span className="nav-count">{webhooks.length}</span>}
+              </button>
+            </div>
           ))}
         </nav>
         <div className="sidebar-bottom">
@@ -476,9 +589,32 @@ function Dashboard({ user, onLogout }) {
 
       <main className="main-panel">
         <header className="topbar">
+          <button className="mobile-menu-toggle" type="button" aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={mobileMenuOpen} aria-controls="mobile-navigation" onClick={() => setMobileMenuOpen((open) => !open)}>
+            <Icon name={mobileMenuOpen ? 'close' : 'menu'} size={19} />
+          </button>
           <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{pageTitles[page]}</strong></div>
           <div className="topbar-right"><span className="api-indicator"><span />API connected</span><span className="topbar-divider" /><span className="topbar-avatar">{(user.name || user.email).slice(0, 1).toUpperCase()}</span></div>
         </header>
+
+        {mobileMenuOpen && <button className="mobile-menu-backdrop" type="button" aria-label="Close navigation menu" onClick={() => setMobileMenuOpen(false)} />}
+        <nav className={`mobile-navigation${mobileMenuOpen ? ' mobile-navigation--open' : ''}`} id="mobile-navigation" aria-label="Mobile navigation" aria-hidden={!mobileMenuOpen}>
+          <div className="mobile-navigation-heading">
+            <div className="auth-kicker">WORKSPACE</div>
+            <strong>Go to</strong>
+          </div>
+          {visibleNavigation.map((item, index) => (
+            <div className="mobile-navigation-section" key={item.id}>
+              {(index === 0 || item.group !== visibleNavigation[index - 1].group) && <div className="mobile-navigation-group">{item.group}</div>}
+              <button className={`mobile-navigation-item${page === item.id ? ' mobile-navigation-item--active' : ''}`} type="button" tabIndex={mobileMenuOpen ? 0 : -1} onClick={() => navigateToPage(item.id)}>
+                <Icon name={item.icon} size={17} />{item.label}
+                {item.id === 'webhooks' && <span className="nav-count">{webhooks.length}</span>}
+              </button>
+            </div>
+          ))}
+          <button className="mobile-navigation-logout" type="button" tabIndex={mobileMenuOpen ? 0 : -1} onClick={onLogout}>
+            <Icon name="logout" size={16} />Sign out
+          </button>
+        </nav>
 
         <div className="page-content">
           {page === 'overview' ? (
@@ -534,7 +670,7 @@ function Dashboard({ user, onLogout }) {
                 <div><div className="auth-kicker">INTEGRATIONS</div><h1>Webhooks</h1><p>Manage the endpoints that receive your events.</p></div>
                 <button className="button button--primary" type="button" onClick={() => setShowCreate(true)}><Icon name="plus" />Add endpoint</button>
               </div>
-              <WebhookList webhooks={webhooks} loading={webhooksLoading} error={webhooksError} onCreate={() => setShowCreate(true)} onRefresh={retryWebhooks} onChange={changeWebhookStatus} onDelete={deleteWebhook} />
+              <WebhookList webhooks={webhooks} loading={webhooksLoading} error={webhooksError} onCreate={() => setShowCreate(true)} onRefresh={retryWebhooks} onChange={changeWebhookStatus} onDelete={deleteWebhook} onDetails={showWebhookDetails} onEdit={editWebhook} onRotate={rotateWebhookSecret} />
               <div className="webhook-note"><Icon name="lock" size={15} /><span>Webhook signing secrets are only shown once. Keep them somewhere secure.</span></div>
             </>
           ) : page === 'api-keys' ? (
@@ -547,6 +683,12 @@ function Dashboard({ user, onLogout }) {
             <DeliveryLookupPage />
           ) : page === 'dead-letters' ? (
             <DeadLettersPage />
+          ) : page === 'account' ? (
+            <AccountSettingsPage user={user} onProfileUpdated={onProfileUpdated} onPasswordChanged={onSessionRevoked} onAccountDeactivated={onSessionRevoked} />
+          ) : page === 'admin-users' && isAdmin ? (
+            <AdminUsersPage currentUser={user} />
+          ) : page === 'audit-logs' && isAdmin ? (
+            <AuditLogsPage />
           ) : (
             <SystemHealthPage />
           )}
@@ -555,6 +697,8 @@ function Dashboard({ user, onLogout }) {
       </main>
 
       {showCreate && <WebhookForm onClose={() => setShowCreate(false)} onCreated={handleCreated} />}
+      {editingWebhook && <WebhookForm webhook={editingWebhook} onClose={() => setEditingWebhook(null)} onUpdated={handleWebhookUpdated} />}
+      {selectedWebhook && <WebhookDetailsDialog webhook={selectedWebhook} onClose={() => setSelectedWebhook(null)} onEdit={editWebhook} onRotate={rotateWebhookSecret} />}
       {newSecret && <SecretDialog secret={newSecret} title={secretTitle} description={secretDescription} onClose={closeSecretDialog} />}
       {toast && <div className="toast" role="status"><span className="toast-check"><Icon name="check" size={14} /></span>{toast}</div>}
     </div>
@@ -593,17 +737,21 @@ function App() {
     } catch (error) {
       setSessionMessage(`Signed out on this device, but the server could not invalidate the session: ${error.message}`)
     } finally {
-      clearAccessToken()
-      clearSessionHint()
-      setUser(null)
+      clearLocalSession()
     }
+  }
+
+  function clearLocalSession() {
+    clearAccessToken()
+    clearSessionHint()
+    setUser(null)
   }
 
   if (checkingSession) {
     return <main className="session-loading"><Brand /><span className="spinner" />Restoring your workspace…</main>
   }
 
-  return user ? <Dashboard user={user} onLogout={logout} /> : <AuthScreen onAuthenticated={setUser} initialError={sessionMessage} />
+  return user ? <Dashboard user={user} onLogout={logout} onSessionRevoked={clearLocalSession} onProfileUpdated={setUser} /> : <AuthScreen onAuthenticated={setUser} initialError={sessionMessage} />
 }
 
 export default App

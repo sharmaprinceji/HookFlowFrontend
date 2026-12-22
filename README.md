@@ -15,8 +15,15 @@ The backend must allow the frontend origin through its `FRONTEND_URL` setting in
 1. **Workspace foundation (complete):** responsive app shell, login and registration, session restoration, delivery metrics, and webhook create/list/status/delete flows.
 2. **Developer setup (complete):** API-key creation/revocation, one-time secret handling, and an event playground using the backend's idempotent ingestion endpoint.
 3. **Operations (first pass complete):** delivery attempt/timeline lookup by ID, DLQ list/detail/replay, infrastructure/worker health, and an authenticated AI assistant with streaming responses and conversation history.
-4. **Remaining UI coverage:** delivery search/listing (the backend currently exposes delivery details only when given an ID), webhook health and secret rotation, profile/security settings, admin-only audit screens, accessibility, and end-to-end coverage.
-5. **Release:** production build and deployment as a static Vite site behind HTTPS; configure `VITE_API_BASE_URL` and the backend's matching `FRONTEND_URL`, then validate cookie/CORS behavior on the deployed origins.
+4. **Account and administration (complete):** profile editing, password change, account deactivation, and role-protected admin user and audit-log screens.
+5. **Remaining UI coverage:** delivery search/listing (the backend currently exposes delivery details only when given an ID), webhook health, accessibility, and end-to-end coverage.
+6. **Release:** production build and deployment as a static Vite site behind HTTPS; configure `VITE_API_BASE_URL` and the backend's matching `FRONTEND_URL`, then validate cookie/CORS behavior on the deployed origins.
+
+## API workflow coverage
+
+The navigation follows the normal integration flow: **1. Configure** webhook endpoints and API keys, **2. Send** a test event, then **3. Monitor** its delivery attempts/timeline and recover failed deliveries. **4. Investigate** provides AI assistance and system health. Account settings and administrator tools are separate from the event flow.
+
+The frontend uses the authenticated webhook routes to create, list, inspect, edit, activate/pause, check delivery health, rotate signing secrets, and delete endpoints. It supports API-key create/list/revoke and API-key-authenticated event ingestion; delivery attempt/log lookup; DLQ list/detail/replay; delivery metrics; and AI streaming or complete-answer requests with conversation list/detail/rename/delete. Profile and security actions use the `/users/me` routes. Admin-only user listing/detail/status/role/deletion and audit-log list/detail screens are shown only to users whose profile role is `ADMIN`. Webhook signing secrets and API-key values are displayed only when first issued or rotated.
 
 ## Build and checks
 
